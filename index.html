@@ -303,6 +303,12 @@ body::before {
   outline: none;
 }
 .qty-input:focus { border-color: var(--accent); }
+.unit-toggle { display: flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; flex-shrink: 0; }
+.unit-opt {
+  padding: 10px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+  background: var(--bg-r); color: var(--fg-m); border: 0; transition: .15s;
+}
+.unit-opt.active { background: var(--accent); color: #fff; }
 
 /* ── Confirm card ────────────────────────────────────── */
 .confirm-card {
@@ -971,10 +977,21 @@ input::placeholder,textarea::placeholder { color:#8aaabf!important; }
           autocomplete="off" autocorrect="off" spellcheck="false">
       </div>
 
+      <div style="margin-top:16px; margin-bottom:6px;">
+        <div class="scan-label"><span class="scan-dot" style="background:var(--fg-sub)"></span>Tipo e quantidade por bipagem</div>
+      </div>
+      <div class="qty-row" style="margin-bottom:0;">
+        <div class="unit-toggle" id="e-mode">
+          <button type="button" class="unit-opt active" data-mode="cx">Caixa</button>
+          <button type="button" class="unit-opt" data-mode="un">Unidade</button>
+        </div>
+        <input class="qty-input" id="e-qtd" type="number" min="1" value="1" inputmode="numeric">
+      </div>
+
       <div class="scan-block" style="margin-top:16px;">
         <div class="scan-label state-active" id="lbl-esku">
           <span class="scan-dot"></span>
-          Passo 2 — Bipe o produto (cada bipagem = +1 caixa)
+          Passo 2 — Bipe o produto (cada bipagem soma a quantidade acima)
         </div>
         <div class="scan-wrap" id="wrap-esku">
           <i class="scan-icon">▦</i>
@@ -1048,6 +1065,10 @@ input::placeholder,textarea::placeholder { color:#8aaabf!important; }
 
         <div style="margin-top:16px; margin-bottom:8px;">
           <div class="scan-label"><span class="scan-dot" style="background:var(--warn)"></span>Quantidade a retirar</div>
+        </div>
+        <div class="unit-toggle" id="b-mode" style="margin-bottom:10px; width:max-content;">
+          <button type="button" class="unit-opt active" data-mode="cx">Caixa</button>
+          <button type="button" class="unit-opt" data-mode="un">Unidade</button>
         </div>
         <div class="qty-row">
           <button class="qty-btn" id="b-qtd-minus">−</button>
@@ -1462,11 +1483,66 @@ function normAddr(raw) {
   const m = s.match(/^([A-Z]+)[^A-Z0-9]*(\d+)$/);
   return m ? `${m[1]}-${m[2]}` : s;
 }
+function skuCandidates(raw) {
+  const s = String(raw || '').trim().replace(/\s/g, '').toUpperCase();
+  const out = [];
+  if (!s) return out;
+  const ai240 = s.match(/\(240\)([A-Z0-9]+)/);
+  if (ai240) out.push(ai240[1]);
+  if (/^\d{13}$/.test(s)) out.push(s.substring(7, 12));
+  out.push(s);
+  return out;
+}
+function isKnownSku(sku) {
+  return !!catalog[sku] || vols.some(v => v.sku === sku);
+}
+// só devolve SKU que exista no catálogo ou no estoque; senão null
+function resolveSku(raw) {
+  return skuCandidates(raw).find(isKnownSku) || null;
+}
 function normSku(raw) {
-  const s = raw.trim().replace(/\s/g, '');
-  // EAN-13: extrai posições 8-12 (índice 7 a 11, 5 dígitos = SKU)
-  if (s.length === 13 && /^\d{13}$/.test(s)) return s.substring(7, 12);
-  return s.toUpperCase();
+  return resolveSku(raw) || skuCandidates(raw)[0] || '';
+}
+// entrada: só SKU cadastrado no catálogo
+function resolveCatalogSku(raw) {
+  return skuCandidates(raw).find(s => !!catalog[s]) || null;
+}
+
+function fmtQty(cx, un) {
+  cx = cx || 0; un = un || 0;
+  if (cx && un) return `${cx} cx + ${un} un`;
+  if (un) return `${un} un`;
+  return `${cx} cx`;
+}
+function histQty(h) { return h.un ? fmtQty(h.qtd, h.un) : h.qtd; }
+function volQtyHtml(v) {
+  return `${esc(v.qtd || 0)} <span>cx</span>` + (v.un ? ` + ${esc(v.un)} <span>un</span>` : '');
+}
+function addToVol(v, cx, un) {
+  const q = getQtdCx(v.sku);
+  v.qtd = (v.qtd || 0) + cx;
+  v.un  = (v.un  || 0) + un;
+  if (q > 0 && v.un >= q) { v.qtd += Math.floor(v.un / q); v.un %= q; }
+}
+function subFromVol(v, cx, un) {
+  const q = getQtdCx(v.sku);
+  if (q > 0) {
+    const rem = (v.qtd || 0) * q + (v.un || 0) - (cx * q + un);
+    if (rem < 0) return false;
+    v.qtd = Math.floor(rem / q); v.un = rem % q;
+    return true;
+  }
+  if (cx > (v.qtd || 0) || un > (v.un || 0)) return false;
+  v.qtd -= cx; v.un = (v.un || 0) - un;
+  return true;
+}
+function volEmpty(v) { return (v.qtd || 0) <= 0 && (v.un || 0) <= 0; }
+function activeMode(id) {
+  const b = document.querySelector(`#${id} .unit-opt.active`);
+  return b ? b.dataset.mode : 'cx';
+}
+function setMode(id, mode) {
+  document.querySelectorAll(`#${id} .unit-opt`).forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
 }
 
 function getVolsByAddr(addr) { return vols.filter(v => v.end === addr); }
@@ -1579,7 +1655,7 @@ function renderPainel() {
         <td class="td-mono td-loc">${esc(h.end)}</td>
         <td class="td-mono td-sku">${esc(h.sku)}</td>
         <td class="td-desc" title="${esc(h.desc)}">${esc(h.desc)}</td>
-        <td class="td-num">${esc(h.qtd)}</td>
+        <td class="td-num">${esc(histQty(h))}</td>
         <td class="td-muted">${esc(h.op)}</td>
       </tr>`).join('')
     : emptyRow(7);
@@ -1617,7 +1693,7 @@ function handleConsultar(raw) {
         <div class="loc-sku">SKU ${esc(v.sku)}</div>
       </div>
       <div style="text-align:right">
-        <div class="loc-qty">${esc(v.qtd)} <span>cx</span></div>
+        <div class="loc-qty">${volQtyHtml(v)}</div>
         <div style="margin-top:3px">${fefoBadge(v.val)}</div>
       </div>
     </div>`).join('');
@@ -1639,7 +1715,8 @@ function renderEntLog() {
   el.innerHTML = `<div class="ent-log-label">Registros desta sessão</div>` +
     entLog.slice().reverse().map(e => {
       const qcx = getQtdCx(e.sku);
-      const unStr = qcx ? `<span class="ent-log-un">${e.count * qcx} un</span>` : '';
+      const unStr = qcx && e.count > 0 ? `<span class="ent-log-un">${e.count * qcx + (e.un || 0)} un</span>` : '';
+      const looseStr = e.un ? `<span class="ent-log-un">+ ${e.un} un</span>` : '';
       return `<div class="ent-log-row">
         <span class="ent-log-sku">${esc(e.sku)}</span>
         <span class="ent-log-desc">${esc(e.desc)}</span>
@@ -1647,7 +1724,7 @@ function renderEntLog() {
           <button class="elc-btn" data-sku="${esc(e.sku)}" data-addr="${esc(e.addr)}" data-delta="-1">−</button>
           <span class="elc-num">${e.count}</span>
           <button class="elc-btn" data-sku="${esc(e.sku)}" data-addr="${esc(e.addr)}" data-delta="1">+</button>
-          cx ${unStr}
+          cx ${looseStr} ${unStr}
         </span>
         <button class="elc-del-btn" data-sku="${esc(e.sku)}" data-addr="${esc(e.addr)}" title="Remover toda esta entrada">🗑</button>
       </div>`;
@@ -1662,20 +1739,27 @@ function adjEntCount(sku, addr, delta) {
 
   let v = vols.find(x => x.sku === sku && x.end === addr);
   if (delta > 0) {
-    if (v) { v.qtd++; }
-    else { vols.push({ id:uid(), sku, desc:ex.desc, qtd:1, end:addr, val:'' }); }
+    if (v) { addToVol(v, 1, 0); }
+    else { vols.push({ id:uid(), sku, desc:ex.desc, qtd:1, un:0, end:addr, val:'' }); }
     ex.count++;
-    hist.push({ id:uid(), tipo:'entrada', end:addr, sku, desc:ex.desc, qtd:1, val:'', op:'', data:nowStr() });
+    const h = { id:uid(), tipo:'entrada', end:addr, sku, desc:ex.desc, qtd:1, val:'', op:'', data:nowStr() };
+    hist.push(h);
+    ex.hids.push({ id:h.id, un:0 });
     save(K_HIST, hist);
   } else {
     if (v) {
-      v.qtd = Math.max(0, v.qtd - 1);
-      if (v.qtd <= 0) vols = vols.filter(x => !(x.sku === sku && x.end === addr));
+      subFromVol(v, 1, 0);
+      if (volEmpty(v)) vols = vols.filter(x => !(x.sku === sku && x.end === addr));
     }
-    if (newCount === 0) {
+    const k = ex.hids.map(h => h.un).lastIndexOf(0);
+    if (k >= 0) {
+      const [gone] = ex.hids.splice(k, 1);
+      hist = hist.filter(h => h.id !== gone.id);
+      save(K_HIST, hist);
+    }
+    ex.count--;
+    if (ex.count === 0 && !ex.un) {
       entLog = entLog.filter(x => !(x.sku === sku && x.addr === addr));
-    } else {
-      ex.count--;
     }
   }
   save(K_VOLS, vols);
@@ -1691,6 +1775,8 @@ function entReset() {
   document.getElementById('in-eaddr').value = '';
   document.getElementById('in-esku').value  = '';
   document.getElementById('e-val').value    = '';
+  document.getElementById('e-qtd').value    = 1;
+  setMode('e-mode', 'cx');
   hideBand('band-eaddr'); hideBand('band-esku');
   document.getElementById('wrap-eaddr').className = 'scan-wrap';
   renderEntLog();
@@ -1718,23 +1804,40 @@ function entConfirmAddr(raw) {
 }
 
 function entConfirmSku(raw) {
-  const sku  = normSku(raw);
-  if (!sku) { beep('error'); return; }
+  const sku = resolveCatalogSku(raw);
+  if (!sku) {
+    const shown = String(raw).trim().slice(0, 40);
+    showBand('band-esku', 'err', `"${shown}" não é um SKU do catálogo. Só é permitido SKU cadastrado.`);
+    document.getElementById('in-esku').value = '';
+    beep('error');
+    return;
+  }
   const addr = entState.addr;
   const val  = document.getElementById('e-val').value.trim();
   const desc = getDescFromCatalog(sku) || getSkuDesc(sku) || sku;
+  const mode = activeMode('e-mode');
+  const n    = Math.max(1, parseInt(document.getElementById('e-qtd').value) || 1);
+  const cx   = mode === 'cx' ? n : 0;
+  const un   = mode === 'un' ? n : 0;
 
   let v = vols.find(x => x.sku === sku && x.end === addr);
-  if (v) { v.qtd += 1; if (val) v.val = val; }
-  else { vols.push({ id:uid(), sku, desc, qtd:1, end:addr, val }); }
+  if (v) { addToVol(v, cx, un); if (val) v.val = val; }
+  else {
+    v = { id:uid(), sku, desc, qtd:0, un:0, end:addr, val };
+    addToVol(v, cx, un);
+    vols.push(v);
+  }
   save(K_VOLS, vols);
 
-  hist.push({ id:uid(), tipo:'entrada', end:addr, sku, desc, qtd:1, val, op:'', data:nowStr() });
+  const h = { id:uid(), tipo:'entrada', end:addr, sku, desc, qtd:cx, val, op:'', data:nowStr() };
+  if (un) h.un = un;
+  hist.push(h);
   save(K_HIST, hist);
 
-  const ex = entLog.find(x => x.sku === sku && x.addr === addr);
-  if (ex) ex.count++;
-  else entLog.push({ sku, desc, addr, count:1 });
+  let ex = entLog.find(x => x.sku === sku && x.addr === addr);
+  if (!ex) { ex = { sku, desc, addr, count:0, un:0, hids:[] }; entLog.push(ex); }
+  ex.count += cx; ex.un += un;
+  ex.hids.push({ id:h.id, un });
   renderEntLog();
 
   beep('ok');
@@ -1751,20 +1854,11 @@ function delEntEntry(sku, addr) {
   if (!ex) return;
   let v = vols.find(x => x.sku === sku && x.end === addr);
   if (v) {
-    v.qtd = Math.max(0, v.qtd - ex.count);
-    if (v.qtd <= 0) vols = vols.filter(x => !(x.sku === sku && x.end === addr));
+    if (!subFromVol(v, ex.count, ex.un || 0)) { v.qtd = 0; v.un = 0; }
+    if (volEmpty(v)) vols = vols.filter(x => !(x.sku === sku && x.end === addr));
   }
-  let toRemove = ex.count;
-  const histNew = [];
-  for (let i = hist.length - 1; i >= 0; i--) {
-    const h = hist[i];
-    if (toRemove > 0 && h.tipo === 'entrada' && h.sku === sku && h.end === addr) {
-      toRemove--;
-    } else {
-      histNew.unshift(h);
-    }
-  }
-  hist = histNew;
+  const gone = new Set(ex.hids.map(h => h.id));
+  hist = hist.filter(h => !gone.has(h.id));
   entLog = entLog.filter(x => !(x.sku === sku && x.addr === addr));
   save(K_VOLS, vols);
   save(K_HIST, hist);
@@ -1806,6 +1900,7 @@ function bxReset() {
   document.getElementById('in-bsku').value  = '';
   document.getElementById('in-baddr').value = '';
   document.getElementById('b-qtd').value    = 1;
+  setMode('b-mode', 'cx');
   hideBand('band-bsku'); hideBand('band-baddr');
   document.getElementById('wrap-bsku').className  = 'scan-wrap';
   document.getElementById('wrap-baddr').className = 'scan-wrap';
@@ -1813,8 +1908,12 @@ function bxReset() {
 }
 
 function bxConfirmSku(raw) {
-  const sku = normSku(raw);
-  if (!sku) return;
+  const sku = resolveSku(raw);
+  if (!sku) {
+    showBand('band-bsku', 'err', `"${String(raw).trim().slice(0, 40)}" não é um SKU válido.`);
+    document.getElementById('in-bsku').value = '';
+    beep('error'); return;
+  }
   const found = getVolsBySku(sku);
   if (!found.length) {
     showBand('band-bsku', 'err', `SKU "${sku}" não está no estoque.`);
@@ -1831,7 +1930,7 @@ function bxConfirmSku(raw) {
     : '';
   document.getElementById('bx-locs').innerHTML = fefoRecBx + sortedBx.map(v => {
     const qcx = getQtdCx(v.sku);
-    const unStr = qcx ? `<div class="loc-un">${v.qtd * qcx} un</div>` : '';
+    const unStr = qcx ? `<div class="loc-un">${v.qtd * qcx + (v.un || 0)} un</div>` : '';
     return `<div class="loc-row" data-addr="${esc(v.end)}">
       <span class="loc-addr">${esc(v.end)}</span>
       <div class="loc-info">
@@ -1839,7 +1938,7 @@ function bxConfirmSku(raw) {
         <div style="margin-top:3px">${fefoBadge(v.val)}</div>
       </div>
       <div style="text-align:right">
-        <div class="loc-qty">${esc(v.qtd)} <span>cx</span></div>
+        <div class="loc-qty">${volQtyHtml(v)}</div>
         ${unStr}
       </div>
     </div>`;
@@ -1876,20 +1975,44 @@ function bxConfirmAddr(raw) {
   bxState.addr = addr;
   bxState.vol  = v;
   document.getElementById('conf-baddr-code').textContent = addr;
-  document.getElementById('conf-baddr-desc').textContent = `${v.qtd} caixa(s) disponível`;
+  document.getElementById('conf-baddr-desc').textContent = `${fmtQty(v.qtd, v.un)} disponível`;
   document.getElementById('wrap-baddr').className = 'scan-wrap locked';
   document.getElementById('cc-b-sku').textContent  = bxState.sku;
   document.getElementById('cc-b-desc').textContent = bxState.desc;
   document.getElementById('cc-b-addr').textContent = addr;
-  document.getElementById('cc-b-disp').textContent = `${v.qtd} cx`;
-  document.getElementById('b-qtd').max = v.qtd;
-  document.getElementById('b-qtd').value = 1;
+  setMode('b-mode', v.qtd > 0 ? 'cx' : 'un');
+  bxApplyMode();
   document.getElementById('bx-step3').removeAttribute('hidden');
   hideBand('band-baddr');
   beep('ok');
   setTimeout(() => { document.getElementById('b-qtd').select(); }, 80);
 }
 
+function bxMax(v, mode) {
+  const q = getQtdCx(v.sku);
+  if (mode === 'cx') return v.qtd || 0;
+  return q > 0 ? (v.qtd || 0) * q + (v.un || 0) : (v.un || 0);
+}
+function bxApplyMode() {
+  const v = bxState.vol;
+  if (!v) return;
+  const mode = activeMode('b-mode');
+  const max = bxMax(v, mode);
+  const inp = document.getElementById('b-qtd');
+  inp.max = max;
+  inp.value = Math.min(Math.max(1, parseInt(inp.value) || 1), Math.max(1, max));
+  document.getElementById('cc-b-disp').textContent = mode === 'cx' ? fmtQty(v.qtd, v.un) : `${max} un`;
+}
+document.getElementById('b-mode').addEventListener('click', e => {
+  const b = e.target.closest('.unit-opt');
+  if (!b) return;
+  setMode('b-mode', b.dataset.mode);
+  bxApplyMode();
+});
+document.getElementById('e-mode').addEventListener('click', e => {
+  const b = e.target.closest('.unit-opt');
+  if (b) setMode('e-mode', b.dataset.mode);
+});
 document.getElementById('in-bsku').addEventListener('keydown', function(e) {
   if (e.key === 'Enter' && this.value.trim()) bxConfirmSku(this.value);
 });
@@ -1916,23 +2039,26 @@ document.getElementById('btn-bx-confirm').addEventListener('click', () => {
   if (!bxState.sku || !bxState.addr || !bxState.vol) return;
   const qtd  = parseInt(document.getElementById('b-qtd').value) || 1;
   const v    = bxState.vol;
+  const mode = activeMode('b-mode');
+  const cx   = mode === 'cx' ? qtd : 0;
+  const un   = mode === 'un' ? qtd : 0;
 
-  if (qtd > v.qtd) {
-    showBand('band-baddr', 'err', `Qtd maior que disponível (${v.qtd} cx).`);
+  if (!subFromVol(v, cx, un)) {
+    showBand('band-baddr', 'err', `Qtd maior que disponível (${fmtQty(v.qtd, v.un)}).`);
     beep('error'); return;
   }
-
-  v.qtd -= qtd;
-  if (v.qtd <= 0) vols = vols.filter(x => x.id !== v.id);
+  if (volEmpty(v)) vols = vols.filter(x => x.id !== v.id);
   save(K_VOLS, vols);
 
-  hist.push({ id:uid(), tipo:'baixa', end:bxState.addr, sku:bxState.sku,
-    desc:bxState.desc, qtd, val:v.val||'', op:'', data:nowStr() });
+  const h = { id:uid(), tipo:'baixa', end:bxState.addr, sku:bxState.sku,
+    desc:bxState.desc, qtd:cx, val:v.val||'', op:'', data:nowStr() };
+  if (un) h.un = un;
+  hist.push(h);
   save(K_HIST, hist);
 
   renderPainel();
   beep('confirm');
-  toast(`✅ Baixa: ${qtd} cx de ${bxState.sku} ← ${bxState.addr}`);
+  toast(`✅ Baixa: ${fmtQty(cx, un)} de ${bxState.sku} ← ${bxState.addr}`);
   bxReset();
 });
 
@@ -1957,7 +2083,7 @@ function renderMapa(highlightSku) {
       const bgStyle = hl ? 'style="background:var(--warn-dim);border-color:rgba(245,166,35,.5)"' : '';
       const codeStyle = hl ? `style="color:var(--warn)"` : '';
       const itemsHtml = `<div class="cell-items">${occ
-        ? vs.map(v => `<div class="cell-item" title="${esc(v.desc)}">${esc(v.sku)} <span class="ci-qty">${v.qtd}cx</span><span class="ci-desc">${esc(v.desc)}</span></div>`).join('')
+        ? vs.map(v => `<div class="cell-item" title="${esc(v.desc)}">${esc(v.sku)} <span class="ci-qty">${v.qtd}cx${v.un ? '+' + v.un + 'un' : ''}</span><span class="ci-desc">${esc(v.desc)}</span></div>`).join('')
         : '<div class="cell-item" style="color:var(--fg-sub);border:none;opacity:.5">livre</div>'
       }</div>`;
       return `<div class="${cls}" data-addr="${addr}" ${bgStyle} title="${addr}">
@@ -1991,7 +2117,7 @@ function openMapPopup(addr) {
         <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--fg-m);letter-spacing:1px;">SKU ${esc(v.sku)}</div>
         <div style="font-size:14px;font-weight:500;margin:3px 0 6px;">${esc(v.desc)}</div>
         <div style="display:flex;gap:12px;font-size:12px;color:var(--fg-m);">
-          <span><strong style="color:var(--accent);font-size:16px;font-family:'Barlow Condensed',sans-serif;">${esc(v.qtd)}</strong> caixas</span>
+          <span><strong style="color:var(--accent);font-size:16px;font-family:'Barlow Condensed',sans-serif;">${esc(v.qtd)}</strong> caixas${v.un ? ` + <strong style="color:var(--accent);font-size:16px;font-family:'Barlow Condensed',sans-serif;">${esc(v.un)}</strong> un` : ''}</span>
           ${v.val ? `<span>Val: ${esc(v.val)}</span>` : ''}
         </div>
       </div>`).join('') + `</div>`
@@ -2040,7 +2166,7 @@ function renderHist() {
         <td class="td-mono td-loc">${esc(h.end)}</td>
         <td class="td-mono td-sku">${esc(h.sku)}</td>
         <td class="td-desc" title="${esc(h.desc)}">${esc(h.desc)}</td>
-        <td class="td-num">${esc(h.qtd)}</td>
+        <td class="td-num">${esc(histQty(h))}</td>
         <td class="td-muted">${esc(h.val||'')}</td>
         <td class="td-muted">${esc(h.op||'')}</td>
       </tr>`).join('')
@@ -2530,8 +2656,8 @@ document.getElementById('report-send').addEventListener('click', async () => {
       html = `<table><thead><tr><th>Endereço</th><th>SKU</th><th>Descrição</th><th>Qtd</th><th>Validade</th><th></th></tr></thead><tbody>`;
       rows.forEach(([end, items]) => {
         items.forEach((v, i) => {
-          html += `<tr>${i===0?`<td class="td-loc td-mono" rowspan="${items.length}">${esc(end)}</td>`:''}<td class="td-sku td-mono">${esc(v.sku)}</td><td class="td-desc" title="${esc(v.desc||'')}">${esc(v.desc||'—')}</td><td class="td-num">${v.qtd}</td><td class="td-muted">${esc(v.val||'—')}</td><td><button class="det-del-btn" data-vol-id="${esc(v.id)}" title="Excluir volume">🗑</button></td></tr>`;
-        });
+          html += `<tr>${i===0?`<td class="td-loc td-mono" rowspan="${items.length}">${esc(end)}</td>`:''}<td class="td-sku td-mono">${esc(v.sku)}</td><td class="td-desc" title="${esc(v.desc||'')}">${esc(v.desc||'—')}</td><td class="td-num">${v.un ? esc(fmtQty(v.qtd, v.un)) : v.qtd}</td><td class="td-muted">${esc(v.val||'—')}</td><td><button class="det-del-btn" data-vol-id="${esc(v.id)}" title="Excluir volume">🗑</button></td></tr>`;
+});
       });
       html += '</tbody></table>';
       document.getElementById('det-count').textContent = `${rows.length} endereço(s)`;
