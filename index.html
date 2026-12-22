@@ -1436,6 +1436,10 @@ let hist    = loadData(K_HIST, []);
 let catalog = loadData(K_CATALOG, {});
 let qtdCx   = loadData(K_QTDCX, {});
 let fbDb    = null;
+// primeira abertura (nada guardado neste aparelho): mostra 'Carregando…' em vez de zeros até o Firebase responder
+let _carregando = false;
+try { _carregando = localStorage.getItem(K_VOLS) === null; } catch {}
+setTimeout(() => { if (_carregando) { _carregando = false; renderPainel(); } }, 12000);
 
 // ── State for Entrada & Baixa ────────────────
 const entState = { addr: null, sku: null, desc: null };
@@ -1642,6 +1646,11 @@ function hideBand(id) {
 // PAINEL
 // ════════════════════════════════════════════════════
 function renderPainel() {
+  if (_carregando) {
+    ['st-end','st-sku','st-vol','st-hoje'].forEach(id => { document.getElementById(id).textContent = '…'; });
+    document.getElementById('tb-painel').innerHTML = emptyRow(7, 'Carregando estoque…');
+    return;
+  }
   const usedEnd = new Set(vols.map(v => v.end)).size;
   const totalEnd = Object.values(LAYOUT).reduce((a,b)=>a+b,0);
   const skus = new Set(vols.map(v => v.sku)).size;
@@ -1674,6 +1683,12 @@ function renderPainel() {
 function handleConsultar(raw) {
   const sku = normSku(raw);
   if (!sku) return;
+  if (_carregando) {
+    const b = document.getElementById('band-c');
+    b.className = 'band show';
+    b.textContent = 'Carregando estoque… tente de novo em alguns segundos.';
+    return;
+  }
   const found = getVolsBySku(sku);
   const banner = document.getElementById('prod-banner-c');
   const band   = document.getElementById('band-c');
@@ -2965,6 +2980,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
       await fbDb.ref('state/qtdcx').set(qtdCx);
     }
 
+    _carregando = false;
     renderPainel();
     setSyncStatus('ok');
 
@@ -3002,6 +3018,8 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
 
   } catch(e) {
     console.error('Firebase sync error:', e);
+    _carregando = false;
+    renderPainel();
     setSyncStatus('err');
   }
 })();
