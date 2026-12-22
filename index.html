@@ -1357,10 +1357,17 @@ input::placeholder,textarea::placeholder { color:#8aaabf!important; }
 // ════════════════════════════════════════════════════
 // DATA
 // ════════════════════════════════════════════════════
-const K_VOLS    = 'wms_vols_v1';
-const K_HIST    = 'wms_hist_v1';
-const K_CATALOG = 'wms_catalog_v1';
-const K_QTDCX   = 'wms_qtdcx_v1';
+// chaves próprias deste VD: evita misturar dados entre WMS no mesmo navegador/endereço
+const K_VOLS    = 'wms_arace_vols_v1';
+const K_HIST    = 'wms_arace_hist_v1';
+const K_CATALOG = 'wms_arace_catalog_v1';
+const K_QTDCX   = 'wms_arace_qtdcx_v1';
+try {
+  if (!localStorage.getItem('wms_arace_ns_v2')) {
+    ['wms_vols_v1','wms_hist_v1','wms_catalog_v1','wms_qtdcx_v1'].forEach(k => localStorage.removeItem(k));
+    localStorage.setItem('wms_arace_ns_v2', '1');
+  }
+} catch {}
 
 // Warehouse layout: corridor → max position
 const LAYOUT = { A:16, B:16, C:16, D:16, E:14, F:14, G:14, H:14, J:26, K:26, L:30 };
@@ -1424,8 +1431,8 @@ function save(key, data) {
   else if (key === K_QTDCX)   fbDb.ref('state/qtdcx').set(data).catch(()=>{});
 }
 
-let vols    = loadData(K_VOLS, SEED_V);
-let hist    = loadData(K_HIST, SEED_H);
+let vols    = loadData(K_VOLS, []);
+let hist    = loadData(K_HIST, []);
 let catalog = loadData(K_CATALOG, {});
 let qtdCx   = loadData(K_QTDCX, {});
 let fbDb    = null;
